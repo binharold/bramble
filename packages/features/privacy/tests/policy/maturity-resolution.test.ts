@@ -6,8 +6,9 @@
  * network and is followed like any submitted write, except REJECTED, which
  * releases the scope because that hash will not be included; "not found"
  * releases the scope only when the sender's nonce is a field element provably
- * spent past the write in a settled block and a second lookup still misses;
- * everything else stays closed, exactly as before.
+ * spent past the write in an ACCEPTED_ON_L1 block (read at that block's hash)
+ * and a second lookup still misses; everything else stays closed, exactly as
+ * before.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -33,8 +34,11 @@ const STATUS_UNKNOWN = "may still be in progress";
 const notFound = (): Error =>
   Object.assign(new Error("RPC: starknet_getTransactionStatus"), { baseError: { code: 29 } });
 
+const hashOf = (block: number): string => `0x${(0xb000 + block).toString(16)}`;
+
 type NodeScript = {
   readonly blocks?: number[];
+  readonly l1?: number;
   readonly nonce?: unknown;
   readonly statuses?: Array<
     "found" | "not-found" | "pending" | "preconfirmed" | "rejected" | "transport"
@@ -50,12 +54,18 @@ const node = (script: NodeScript) => {
   const reads: string[] = [];
   const statuses = [...(script.statuses ?? [])];
   const blocks = [...(script.blocks ?? [])];
+  const l1 = script.l1 ?? 60;
   const waitFailures = [...(script.waitFailures ?? [])];
   const provider = {
     getBlockNumber: async () => {
       reads.push("block");
       return blocks.shift() ?? 100;
     },
+    getBlockWithTxHashes: async (number: number) => ({
+      block_hash: hashOf(number),
+      block_number: number,
+      status: number <= l1 ? "ACCEPTED_ON_L1" : "ACCEPTED_ON_L2",
+    }),
     getNonceForAddress: async (address: string, block: unknown) => {
       reads.push(`nonce:${address}@${String(block)}`);
       return script.nonce ?? "0x5";
@@ -178,7 +188,7 @@ describe("resolving a stuck privacy write", () => {
     expect(await store.read(scope)).toBeNull();
   });
 
-  test("releases a write the node does not know once its nonce is spent in a settled block", async () => {
+  test("releases a write the node does not know once its nonce is spent in an L1-finalized block", async () => {
     const store = await seeded();
     const { provider, reads } = node({
       blocks: [100, 100],
@@ -189,9 +199,14 @@ describe("resolving a stuck privacy write", () => {
     await expect(runtimeFor(store).provingBlock(provider, scope)).resolves.toBe(90);
 
     expect(await store.read(scope)).toBeNull();
-    // The nonce is read PROVING_BLOCK_DEPTH below the tip, and the hash is
-    // looked up again only after it.
-    expect(reads.slice(0, 4)).toEqual(["status:0x456", "block", "nonce:0xdef@90", "status:0x456"]);
+    // The nonce is read at the latest L1-finalized block's hash below the
+    // ceiling, and the hash is looked up again only after it.
+    expect(reads.slice(0, 4)).toEqual([
+      "status:0x456",
+      "block",
+      `nonce:0xdef@${hashOf(60)}`,
+      "status:0x456",
+    ]);
   });
 
   test("keeps the scope closed while the write's nonce is still unspent", async () => {

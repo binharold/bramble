@@ -12,15 +12,19 @@
  *   identity before the signed transaction is released, so no signed write left the signing path;
  * - a signed write the node REJECTED: that hash will never be included;
  * - a signed write the node does not know, whose sender nonce is already
- *   spent past it in a block PROVING_BLOCK_DEPTH deep, and which a second
- *   lookup after that still misses: a nonce is spent once, so it cannot land.
+ *   spent past it in a block at least PROVING_BLOCK_DEPTH below the tip that
+ *   the node reports ACCEPTED_ON_L1, read at that block's hash, and which a
+ *   second lookup after that still misses: a nonce is spent once, and L1
+ *   finality prevents a deep L2 reorg from unspending it (#705), so the write
+ *   can never land.
  * A write the node reports accepted or reverted is settled through the
  * receipt wait like any submitted write. Everything else stays closed with
  * STRK20_PRIOR_WRITE_UNRESOLVED, which a later check can clear: a pending or
  * pre-confirmed write, a hash the node does not know while its nonce is
- * unspent (a signed V3 invoke has no expiry of its own, and the pool's proof
- * window is governance-set, so neither bounds when it can land), a write
- * whose receipt wait failed, and any failed or malformed read.
+ * unspent at the latest L1-finalized block (a signed V3 invoke has no expiry
+ * of its own, and the pool's proof window is governance-set, so neither bounds
+ * when it can land), a write whose receipt wait failed, and any failed or
+ * malformed read.
  *
  * A `relay` claim names no hash, because the relay builds the transaction. It
  * records instead the pool storage slots its `apply_actions` call writes once
@@ -42,7 +46,11 @@
 import { WalletError } from "@bramble/core/errors";
 import { isTransactionNotFoundError } from "@bramble/starknet/provider";
 import { classifyTransactionStatus } from "@bramble/starknet/rpc";
-import { canonicalFelt, isStarkFieldElement } from "@bramble/wallet-model/networks";
+import {
+  canonicalFelt,
+  isNonZeroStarkFieldElement,
+  isStarkFieldElement,
+} from "@bramble/wallet-model/networks";
 import type { RpcProvider } from "starknet";
 import {
   maturityRecordNamesHash,
@@ -55,7 +63,10 @@ import {
 } from "../policy/maturity";
 import { STRK20_SERVICE_UNAVAILABLE } from "../service";
 
-/** Depth below the tip at which a proof targets state, and a nonce counts as spent. */
+/**
+ * Depth below the tip at which a proof targets state, and the ceiling below
+ * the tip at which L1-finalized (`ACCEPTED_ON_L1`) release evidence is searched.
+ */
 export const PROVING_BLOCK_DEPTH = 10;
 
 /** A prior write whose receipt shows it reverted on chain. */
@@ -77,17 +88,81 @@ const chainNonce = (value: unknown): bigint | null => {
   return felt !== null && isStarkFieldElement(felt) ? BigInt(felt) : null;
 };
 
+// Bounds the search for the latest L1-finalized block: enough for any chain
+// height a block number can hold, so a node cannot keep it searching.
+const MAX_FINALITY_PROBES = 64;
+
+type FinalizedBlock = { readonly hash: string; readonly number: number };
+
+// The block `number`, if the node reports it ACCEPTED_ON_L1 with a canonical
+// non-zero hash; null otherwise. Untrusted answers: anything malformed is not
+// final.
+const finalizedAt = async (
+  provider: RpcProvider,
+  number: number,
+): Promise<FinalizedBlock | null> => {
+  const block: unknown = await provider.getBlockWithTxHashes(number);
+  if (typeof block !== "object" || block === null) return null;
+  const { block_hash: rawHash, block_number: rawNumber, status } = block as Record<string, unknown>;
+  const hash = typeof rawHash === "string" ? canonicalFelt(rawHash) : null;
+  return status === "ACCEPTED_ON_L1" &&
+    rawNumber === number &&
+    hash !== null &&
+    isNonZeroStarkFieldElement(hash)
+    ? { hash, number }
+    : null;
+};
+
+// The latest block at or below `ceiling` the node reports ACCEPTED_ON_L1. L1
+// finality is monotone in block number, so a bounded binary search finds it;
+// null when none is, or the search runs out.
+const latestFinalized = async (
+  provider: RpcProvider,
+  ceiling: number,
+): Promise<FinalizedBlock | null> => {
+  const top = await finalizedAt(provider, ceiling);
+  if (top) return top;
+  let low = 0;
+  let high = ceiling - 1;
+  let found: FinalizedBlock | null = null;
+  for (let probe = 0; probe < MAX_FINALITY_PROBES && low <= high; probe += 1) {
+    const middle = low + Math.floor((high - low) / 2);
+    const block = await finalizedAt(provider, middle);
+    if (block) {
+      found = block;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return low > high ? found : null;
+};
+
+// The latest L1-finalized block at least PROVING_BLOCK_DEPTH below the tip, or
+// null when the tip is not a safe integer, is shallower than that depth, or
+// has no L1-finalized block at or below the ceiling.
+const latestFinalizedBelowTip = async (provider: RpcProvider): Promise<FinalizedBlock | null> => {
+  const tip = await provider.getBlockNumber();
+  if (!Number.isSafeInteger(tip) || tip < PROVING_BLOCK_DEPTH) {
+    return null;
+  }
+  return latestFinalized(provider, tip - PROVING_BLOCK_DEPTH);
+};
+
 // What the chain says about a write whose send lost its answer. A status the
 // node answers is followed like any submitted write, except REJECTED: the
 // sequencer refused that hash, it will not be included, and its nonce was not
 // spent, so the signed marker is released instead of being replaced by a
 // submitted record that no longer carries the nonce. "Not found" alone is
 // noise — a hash can be unknown to one node for a moment, or to one backend
-// behind a balancer — so the write counts as dropped only when the sender's
-// nonce was already spent past it in a block PROVING_BLOCK_DEPTH deep, and the
-// node, asked again after that, still does not know the hash. A nonce is spent
-// once, so such a write can never land. Everything else, including any failed
-// read or a nonce that is not a field element, stays unknown and closed.
+// behind a balancer — and depth alone is not final, because Starknet has
+// reorganized deeper than PROVING_BLOCK_DEPTH (#705). The write therefore
+// counts as dropped only when the sender's nonce was already spent past it in
+// the latest ACCEPTED_ON_L1 block (at least PROVING_BLOCK_DEPTH below the tip),
+// read at that block's hash, and the node, asked again after that, still does
+// not know the hash. A nonce spent on L1 cannot be reorged back out, so such a
+// write can never land. Everything else, including no L1-finalized block, any
+// failed read, or a nonce that is not a field element, stays unknown and closed.
 const resolveSigned = async (
   provider: RpcProvider,
   signed: Strk20SignedSubmission,
@@ -120,11 +195,13 @@ const resolveSigned = async (
     return first;
   }
   try {
-    const settled = (await provider.getBlockNumber()) - PROVING_BLOCK_DEPTH;
-    if (!Number.isSafeInteger(settled) || settled < 0) {
+    const finalized = await latestFinalizedBelowTip(provider);
+    if (finalized === null) {
       return "unknown";
     }
-    const spent = chainNonce(await provider.getNonceForAddress(signed.senderAddress, settled));
+    const spent = chainNonce(
+      await provider.getNonceForAddress(signed.senderAddress, finalized.hash),
+    );
     if (spent === null || spent <= BigInt(signed.nonce)) {
       return "unknown";
     }
@@ -139,52 +216,6 @@ type SubmittingRecord = Extract<Strk20MaturityRecord, { readonly state: "submitt
 /** A relay claim released at the L1-finalized block its slot was seen set in. */
 export type ReleasedRelayFloor = Extract<Strk20MaturityRecord, { readonly state: "released" }>;
 
-// Bounds the search for the latest L1-finalized block: enough for any chain
-// height a block number can hold, so a node cannot keep it searching.
-const MAX_FINALITY_PROBES = 64;
-
-type FinalizedBlock = { readonly hash: string; readonly number: number };
-
-// The block `number`, if the node reports it ACCEPTED_ON_L1 with a canonical
-// hash; null otherwise. Untrusted answers: anything malformed is not final.
-const finalizedAt = async (
-  provider: RpcProvider,
-  number: number,
-): Promise<FinalizedBlock | null> => {
-  const block: unknown = await provider.getBlockWithTxHashes(number);
-  if (typeof block !== "object" || block === null) return null;
-  const { block_hash: rawHash, block_number: rawNumber, status } = block as Record<string, unknown>;
-  const hash = typeof rawHash === "string" ? canonicalFelt(rawHash) : null;
-  return status === "ACCEPTED_ON_L1" && rawNumber === number && hash !== null
-    ? { hash, number }
-    : null;
-};
-
-// The latest block at or below `ceiling` the node reports ACCEPTED_ON_L1. L1
-// finality is monotone in block number, so a bounded binary search finds it;
-// null when none is, or the search runs out.
-const latestFinalized = async (
-  provider: RpcProvider,
-  ceiling: number,
-): Promise<FinalizedBlock | null> => {
-  const top = await finalizedAt(provider, ceiling);
-  if (top) return top;
-  let low = 0;
-  let high = ceiling - 1;
-  let found: FinalizedBlock | null = null;
-  for (let probe = 0; probe < MAX_FINALITY_PROBES && low <= high; probe += 1) {
-    const middle = low + Math.floor((high - low) / 2);
-    const block = await finalizedAt(provider, middle);
-    if (block) {
-      found = block;
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
-  }
-  return low > high ? found : null;
-};
-
 // The L1-finalized block number in which one of `slots` already reads
 // non-zero at the pool, read at that block's hash so every read is of one
 // branch; null while none does. Storage values are untrusted RPC answers:
@@ -195,11 +226,7 @@ const spentSlotBlock = async (
   poolAddress: string,
   slots: readonly string[],
 ): Promise<number | null> => {
-  const ceiling = (await provider.getBlockNumber()) - PROVING_BLOCK_DEPTH;
-  if (!Number.isSafeInteger(ceiling) || ceiling < 0) {
-    throw new WalletError(STRK20_PRIOR_WRITE_UNRESOLVED);
-  }
-  const finalized = await latestFinalized(provider, ceiling);
+  const finalized = await latestFinalizedBelowTip(provider);
   if (finalized === null) {
     return null;
   }

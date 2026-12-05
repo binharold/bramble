@@ -3,10 +3,10 @@
  * is released only when its write provably cannot change pool state: an
  * account-route claim that never gained a signed identity and that no running
  * send owns, a REJECTED hash, or an unknown hash whose nonce another
- * transaction spent in a settled block. A write found on chain is settled
- * through the receipt wait. Everything else stays closed — in particular an
- * unknown hash whose nonce is still unspent, because a signed invoke has no
- * expiry and can still be included at that nonce.
+ * transaction spent in an ACCEPTED_ON_L1 block (read at that block's hash). A
+ * write found on chain is settled through the receipt wait. Everything else
+ * stays closed — in particular an unknown hash whose nonce is still unspent,
+ * because a signed invoke has no expiry and can still be included at that nonce.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -33,6 +33,8 @@ type Status = "accepted" | "not-found" | "pending" | "reverted";
 const notFound = (): Error =>
   Object.assign(new Error("RPC: starknet_getTransactionStatus"), { baseError: { code: 29 } });
 
+const hashOf = (block: number): string => `0x${(0xb000 + block).toString(16)}`;
+
 // A scripted node that records every read, so a test can prove a released
 // unsigned claim never asked the chain anything.
 const node = (script: { nonce?: string; statuses?: Status[]; success?: boolean } = {}) => {
@@ -43,6 +45,11 @@ const node = (script: { nonce?: string; statuses?: Status[]; success?: boolean }
       reads.push("block");
       return 100;
     },
+    getBlockWithTxHashes: async (number: number) => ({
+      block_hash: hashOf(number),
+      block_number: number,
+      status: number <= 60 ? "ACCEPTED_ON_L1" : "ACCEPTED_ON_L2",
+    }),
     getNonceForAddress: async () => {
       reads.push("nonce");
       return script.nonce ?? "0x5";

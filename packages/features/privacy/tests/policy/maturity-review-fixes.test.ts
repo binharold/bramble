@@ -52,6 +52,11 @@ const node = (script: Script = {}) => {
       reads.push("block");
       return 10_000_000;
     },
+    getBlockWithTxHashes: async (number: number) => ({
+      block_hash: `0x${(0xb000 + number).toString(16)}`,
+      block_number: number,
+      status: number <= 9_999_900 ? "ACCEPTED_ON_L1" : "ACCEPTED_ON_L2",
+    }),
     getNonceForAddress: async () => {
       reads.push("nonce");
       return script.nonce ?? "0x5";
