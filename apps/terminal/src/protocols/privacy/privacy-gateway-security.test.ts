@@ -303,6 +303,76 @@ describe("paymaster gateway capability", () => {
     },
   );
 
+  const rawRequestFor = (raw: string): ApiRequest =>
+    ({
+      headers: {
+        origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+        "content-type": "application/json",
+      },
+      method: "POST",
+      query: { service: "paymaster" },
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from(raw);
+      },
+    }) as unknown as ApiRequest;
+  const envelope = (extra: Record<string, unknown> = {}, params: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "paymaster_executeTransaction",
+      params: {
+        transaction: transaction(),
+        parameters: {
+          version: "0x1",
+          fee_mode: { mode: "sponsored_private", pool_fee_token: PRIVATE_SWAP_FEE_TOKEN },
+        },
+        ...params,
+      },
+      ...extra,
+    });
+
+  it.each([
+    [
+      "a later duplicated method key",
+      `${envelope().slice(0, -1)},"method":"paymaster_buildTypedData"}`,
+    ],
+    ["an unknown top-level key", envelope({ batch: [] })],
+    ["an unknown params key", envelope({}, { invoke: { calls: [] } })],
+    ["a JSON-RPC version other than 2.0", envelope({ jsonrpc: "1.0" })],
+  ])("rejects %s before using the upstream credential", async (_label, raw) => {
+    process.env.BRAMBLE_EXTENSION_ORIGINS = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+    const fetch = vi.fn(
+      async () => new Response("{}", { headers: { "content-type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const target = response();
+    await gatewayHandler(rawRequestFor(raw), target.value);
+    expect(target.statusCode()).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("forwards the validated request, not the bytes it arrived as", async () => {
+    process.env.BRAMBLE_EXTENSION_ORIGINS = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+    const fetch = vi.fn(
+      async (_url: string, _init: RequestInit) =>
+        new Response("{}", { headers: { "content-type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const raw = envelope();
+    // A duplicated key the last-wins parser resolves to the validated value
+    // still reaches the relay once, as the value that was validated.
+    const duplicated = raw.replace(
+      '"method":"paymaster_executeTransaction"',
+      '"method":"paymaster_buildTypedData","method":"paymaster_executeTransaction"',
+    );
+    const target = response();
+    await gatewayHandler(rawRequestFor(`  ${duplicated}\n`), target.value);
+    expect(target.statusCode()).toBe(200);
+    const sent = new TextDecoder().decode(fetch.mock.calls[0]?.[1]?.body as Uint8Array);
+    expect(sent).toBe(JSON.stringify(JSON.parse(raw)));
+    expect(sent).not.toContain("paymaster_buildTypedData");
+  });
+
   it("forwards the SDK's pool apply_actions envelope", async () => {
     process.env.BRAMBLE_EXTENSION_ORIGINS = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
     const fetch = vi.fn(

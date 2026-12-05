@@ -106,7 +106,11 @@ serverless counter is durable protection.
 The discovery/prover proxy permits only the protocol's required routes,
 methods, and content types; caps request and response sizes; rejects redirects;
 uses bounded timeouts; binds paymaster traffic to the audited pool and STRK fee
-token; strips upstream error bodies; and never logs request content. OHTTP is
+token; strips upstream error bodies; and never logs request content. A
+paymaster request is forwarded as the object it was validated as, serialized
+again, never as the bytes it arrived in: a body with a duplicated key could
+otherwise pass the check as one request and reach the relay, under the
+deployment's paymaster key, as another. OHTTP is
 enabled in the bundled wallet configuration, so the gateway sees encrypted
 discovery/proving envelopes when both upstream services support it.
 
