@@ -53,8 +53,10 @@ export const formatTokenAmount = (
   const fracPartRaw = decimals === 0 ? "" : digits.slice(digits.length - decimals);
   const fracPart = fracPartRaw.replace(/0+$/, "");
   const intWithSep = BigInt(intPart).toLocaleString("en-US");
+  // Keep the first significant digit when the six-place preview would show zero.
+  const places = intPart === "0" ? Math.max(6, fracPart.search(/[1-9]/) + 1) : 6;
   const display = `${negative ? "-" : ""}${
-    fracPart === "" ? intWithSep : `${intWithSep}.${fracPart.slice(0, 6)}`
+    fracPart === "" ? intWithSep : `${intWithSep}.${fracPart.slice(0, places)}`
   }`;
   const amount = Number(`${negative ? "-" : ""}${intPart}${fracPart === "" ? "" : `.${fracPart}`}`);
   return { display, amount: Number.isFinite(amount) ? amount : 0 };

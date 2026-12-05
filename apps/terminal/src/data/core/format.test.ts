@@ -19,6 +19,10 @@ describe("formatTokenAmount", () => {
     expect(amount).toBe(1234.5);
   });
 
+  it("distinguishes a one-wei balance from zero", () => {
+    expect(formatTokenAmount(1n, 18)).toEqual({ display: "0.000000000000000001", amount: 1e-18 });
+  });
+
   it("returns zero for an empty balance", () => {
     const { display, amount } = formatTokenAmount(0n, 18);
     expect(display).toBe("0");
