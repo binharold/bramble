@@ -32,16 +32,16 @@
   ],
   "rewrites": [
     {
-      "source": "/proxy/avnu-markets/:path*",
-      "destination": "https://starknet.impulse.avnu.fi/:path*"
+      "source": "/proxy/avnu-markets/v3/:path*",
+      "destination": "https://starknet.impulse.avnu.fi/v3/:path*"
     },
     {
-      "source": "/proxy/extended/:path*",
-      "destination": "https://api.starknet.extended.exchange/:path*"
+      "source": "/proxy/extended/api/v1/info/:path*",
+      "destination": "https://api.starknet.extended.exchange/api/v1/info/:path*"
     },
     {
-      "source": "/proxy/starkscan/:path*",
-      "destination": "https://starkscan.co/:path*"
+      "source": "/proxy/starkscan/v1/SN_MAIN/:path*",
+      "destination": "https://starkscan.co/v1/SN_MAIN/:path*"
     },
     {
       "source": "/api/strk20/:service",

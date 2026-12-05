@@ -244,6 +244,13 @@ WebSocket bridge keeps its browser-facing sockets stable while it reconnects a
 reset upstream connection, so transient exchange disconnects do not create a
 browser error/reconnect loop.
 
+The Vercel deployment rewrites only the API prefixes the data layer calls:
+`/proxy/avnu-markets/v3/`, `/proxy/extended/api/v1/info/` and
+`/proxy/starkscan/v1/SN_MAIN/`. A rewrite serves the upstream's response from
+the Terminal's own origin, which `script-src 'self'` trusts, so a wider one
+would let any script on those hosts run as the Terminal's.
+`src/data/core/proxy-rewrite-scope.test.ts` pins the prefixes.
+
 `src/data/endpoints.ts` is the single source of truth for every base and is
 **environment-aware**:
 
