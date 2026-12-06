@@ -40,6 +40,15 @@ const discover = async (options: {
       ...offlineDiscoveryRpc,
       getDeploymentStatus: async ({ accountAddress }: { readonly accountAddress: string }) =>
         accountAddress === DEPLOYED,
+      // Every read the scan makes is answered here, so the suite never reaches
+      // a live node: undeployed candidates hold nothing, and the deployed
+      // row's signability probes report no restriction.
+      getArgentSigningRestriction: async () => null,
+      getBraavosSigningRestriction: async () => null,
+      getTokenBalances: async ({
+        tokens,
+      }: Parameters<typeof offlineDiscoveryRpc.getTokenBalances>[0]) =>
+        tokens.map((token) => ({ ...token, balance: "0", formatted: "0" })),
       async getStrk20PublicKey({ address }: { readonly address: string }) {
         poolReads.push(address);
         if (options.poolKey instanceof Error) throw options.poolKey;

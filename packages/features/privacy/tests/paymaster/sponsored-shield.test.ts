@@ -183,8 +183,42 @@ describe("sponsored shield quote", () => {
         }),
       },
     ],
+    [
+      "an authorization window longer than a day",
+      {
+        typed_data: typedDataFor(APPROVALS, CHAIN_ID, {
+          execute_after: "0x1",
+          execute_before: `0x${(NOW + 86_401).toString(16)}`,
+        }),
+      },
+    ],
+    [
+      "an authorization window that never closes",
+      {
+        typed_data: typedDataFor(APPROVALS, CHAIN_ID, {
+          execute_after: "0x1",
+          execute_before: "0xffffffffffffffff",
+        }),
+      },
+    ],
     ["an unknown top-level field", { proof: [] }],
   ];
+
+  test("accepts an authorization window of exactly a day", async () => {
+    const plan = await quote(
+      relay(() =>
+        response(
+          quoteResult({
+            typed_data: typedDataFor(APPROVALS, CHAIN_ID, {
+              execute_after: "0x1",
+              execute_before: `0x${(NOW + 86_400).toString(16)}`,
+            }),
+          }),
+        ),
+      ),
+    );
+    expect(plan.authorization.executeBefore).toBe(`0x${(NOW + 86_400).toString(16)}`);
+  });
 
   for (const [name, overrides] of unusable) {
     test(`treats a quote with ${name} as unusable, never as a sponsor's yes`, async () => {

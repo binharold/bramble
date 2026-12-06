@@ -106,7 +106,11 @@ serverless counter is durable protection.
 The discovery/prover proxy permits only the protocol's required routes,
 methods, and content types; caps request and response sizes; rejects redirects;
 uses bounded timeouts; binds paymaster traffic to the audited pool and STRK fee
-token; strips upstream error bodies; and never logs request content. OHTTP is
+token; strips upstream error bodies; and never logs request content. A
+paymaster request is forwarded as the object it was validated as, serialized
+again, never as the bytes it arrived in: a body with a duplicated key could
+otherwise pass the check as one request and reach the relay, under the
+deployment's paymaster key, as another. OHTTP is
 enabled in the bundled wallet configuration, so the gateway sees encrypted
 discovery/proving envelopes when both upstream services support it.
 
@@ -243,6 +247,13 @@ handshakes unless their headers are sanitized server-side. The development
 WebSocket bridge keeps its browser-facing sockets stable while it reconnects a
 reset upstream connection, so transient exchange disconnects do not create a
 browser error/reconnect loop.
+
+The Vercel deployment rewrites only the API prefixes the data layer calls:
+`/proxy/avnu-markets/v3/`, `/proxy/extended/api/v1/info/` and
+`/proxy/starkscan/v1/SN_MAIN/`. A rewrite serves the upstream's response from
+the Terminal's own origin, which `script-src 'self'` trusts, so a wider one
+would let any script on those hosts run as the Terminal's.
+`src/data/core/proxy-rewrite-scope.test.ts` pins the prefixes.
 
 `src/data/endpoints.ts` is the single source of truth for every base and is
 **environment-aware**:

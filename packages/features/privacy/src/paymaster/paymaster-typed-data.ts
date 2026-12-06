@@ -28,6 +28,18 @@ type OutsideFields = {
 const MIN_QUOTE_LIFETIME_SECONDS = 30n;
 
 /**
+ * Longest execution window a relay may give an authorization this wallet
+ * signs. The wallet sends no `time_bounds`, so the relay alone picks
+ * `Execute Before`, and nothing else capped it: a relay could return a window
+ * that never closes and hold a signed approval it may execute whenever it
+ * likes, long after the shield it was quoted for failed or the user revoked the
+ * allowance. The gasless lane caps its own window at ten minutes for the same
+ * reason. This one is a day, because a multisig's co-signers review the same
+ * authorization over Nostr, possibly hours apart.
+ */
+export const PAYMASTER_MAX_WINDOW_SECONDS = 86_400n;
+
+/**
  * Canonical typed data plus the public capability fields that must be visible
  * in the wallet review before signing.
  */
@@ -120,7 +132,8 @@ export const bindPaymasterTypedData = (input: {
     };
     if (
       !isNonZeroStarkFieldElement(caller) ||
-      !isPaymasterAuthorizationLive(review, input.nowSeconds, MIN_QUOTE_LIFETIME_SECONDS)
+      !isPaymasterAuthorizationLive(review, input.nowSeconds, MIN_QUOTE_LIFETIME_SECONDS) ||
+      BigInt(executeBefore) - BigInt(input.nowSeconds) > PAYMASTER_MAX_WINDOW_SECONDS
     ) {
       return null;
     }

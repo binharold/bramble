@@ -91,26 +91,39 @@ if (
 // first release without GHSA-mrhx-c7xc-m3w5. undici (miniflare exact 7.29.1; also jsdom's
 // already-patched ^8.10.2): 7.30.1 is the first 7.x without GHSA-xjj6-f33q-929c. An 8.x
 // pin would move miniflare off 7.x. Drop it once miniflare no longer pins 7.29.1.
+// qs (terminal via @avnu/avnu-sdk ^6.14.1): 6.16.2 clears GHSA-6pq8-jhm2-2vcw, which
+// covers 6.16.0 and earlier. fast-uri (web-ext's addons-linter via ajv ^3): 3.1.9 clears
+// GHSA-w74x-v6f9-j3xg, GHSA-xhq7-xmqj-769h, GHSA-wjr9-j795-jxcr and GHSA-333x-w4r6-6crp.
+// node-forge (web-ext via @devicefarmer/adbkit): 1.4.4 clears GHSA-6889-vf6x-f3g5,
+// GHSA-w4xr-hqv8-ch44, GHSA-j8rw-jp99-435v, GHSA-6cv4-p8m7-4r25 and GHSA-w73w-hhm4-q25p.
+// smol-toml (knip ^1.8.0): 1.9.1 clears GHSA-r4xh-jqrq-34v2. All four are moderate or
+// low, so the high-level audit gate would not catch them; the nightly audit does.
 const overrides = packageJson["overrides"];
 if (
   !isRecord(overrides) ||
   !hasOnlyKeys(overrides, [
+    "fast-uri",
     "happy-dom",
     "moment",
+    "node-forge",
     "qs",
     "sharp",
     "shell-quote",
+    "smol-toml",
     "source-map-js",
     "undici",
     "vite",
     "ws",
     "zod",
   ]) ||
+  overrides["fast-uri"] !== "3.1.9" ||
   overrides["happy-dom"] !== "21.0.4" ||
   overrides["moment"] !== "2.31.0" ||
-  overrides["qs"] !== "6.16.0" ||
+  overrides["node-forge"] !== "1.4.4" ||
+  overrides["qs"] !== "6.16.2" ||
   overrides["sharp"] !== "0.35.5" ||
   overrides["shell-quote"] !== "1.11.0" ||
+  overrides["smol-toml"] !== "1.9.1" ||
   overrides["source-map-js"] !== "1.2.2" ||
   overrides["undici"] !== "7.30.1" ||
   overrides["vite"] !== "8.3.3" ||

@@ -99,10 +99,22 @@ const isAllowedRequest = (
   return method === "POST" && path === "" && type === "application/json";
 };
 
-const paymasterBodyAllowed = (body: Uint8Array): boolean => {
+// Checks one paymaster JSON-RPC request against the only shape this gateway
+// lends its credential to, and returns the bytes to forward: the validated
+// object, serialized again. The raw request is never forwarded, because the
+// relay's JSON parser need not read a body the way `JSON.parse` does. With a
+// duplicated key, `JSON.parse` keeps the last value while another parser may
+// keep the first, so a body could pass this check as a pool `apply_actions`
+// call and reach the relay as something else, sponsored by this deployment.
+const paymasterBodyAllowed = (value: unknown): boolean => {
   try {
-    const value: unknown = JSON.parse(new TextDecoder().decode(body));
-    if (!isRecord(value) || !isRecord(value["params"])) {
+    if (
+      !isRecord(value) ||
+      !hasOnlyKeys(value, ["id", "jsonrpc", "method", "params"]) ||
+      value["jsonrpc"] !== "2.0" ||
+      !isRecord(value["params"]) ||
+      !hasOnlyKeys(value["params"], ["parameters", "transaction"])
+    ) {
       return false;
     }
     const method = value["method"];
@@ -151,6 +163,16 @@ const paymasterBodyAllowed = (body: Uint8Array): boolean => {
   } catch {
     return false;
   }
+};
+
+const paymasterBody = (body: Uint8Array): Uint8Array<ArrayBuffer> | null => {
+  let value: unknown;
+  try {
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  } catch {
+    return null;
+  }
+  return paymasterBodyAllowed(value) ? new TextEncoder().encode(JSON.stringify(value)) : null;
 };
 
 const upstreamFor = (service: Service): string | null => {
@@ -243,11 +265,12 @@ export default async function handler(
   if (!upstreamBase) {
     return reject(response, 503, "service_not_configured");
   }
-  const body = request.method === "POST" ? await readBody(request) : undefined;
-  if (body === null) {
+  const received = request.method === "POST" ? await readBody(request) : undefined;
+  if (received === null) {
     return reject(response, 413, "request_too_large");
   }
-  if (route.service === "paymaster" && body && !paymasterBodyAllowed(body)) {
+  const body = route.service === "paymaster" && received ? paymasterBody(received) : received;
+  if (body === null) {
     return reject(response, 400, "invalid_paymaster_request");
   }
   const accept =
